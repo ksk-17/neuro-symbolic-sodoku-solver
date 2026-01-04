@@ -2,7 +2,8 @@ import torch
 import torch.nn as nn
 from typing import List, Tuple
 from data_format import load_demo
-from neural_solver import rank_candidates, SudokuValueNet
+from neural_solver import rank_candidates
+from tqdm import tqdm
 
 training_data = []
 backtracking_steps = 0 
@@ -234,8 +235,7 @@ def select_cell_with_fewest_candidates(grid: torch.Tensor) -> Tuple[int, int]:
                     min_cell = (i, j)
     return min_cell
 
-def solve_with_neural_solver(grid: torch.tensor) -> torch.tensor:
-    model = SudokuValueNet()
+def solve_with_neural_solver(grid: torch.tensor, model: nn.Module) -> torch.tensor:
     grid = propagate(grid)
 
     is_solved = solved(grid)
@@ -258,7 +258,7 @@ def solve_with_neural_solver(grid: torch.tensor) -> torch.tensor:
         try:
             global backtracking_steps
             backtracking_steps += 1
-            result = solve_with_neural_solver(new_grid)
+            result = solve_with_neural_solver(new_grid, model)
         except ValueError:
             continue
 
@@ -297,50 +297,52 @@ def solve_with_symbolic_engine(grid: torch.tensor) -> torch.tensor:
     return None
 
 # wrapper function
-def solve(grid: torch.tensor, use_neural: bool = True):
+def solve(grid: torch.tensor, use_neural: bool = True, model: nn.Module = None):
     global backtracking_steps
     backtracking_steps = 0
     if use_neural:
-        result = solve_with_neural_solver(grid)
+        result = solve_with_neural_solver(grid, model)
     else:
         result = solve_with_symbolic_engine(grid)
     return result, backtracking_steps
 
 
 # solve with logging for training
-def solve_with_logging(grid: torch.tensor) -> Tuple[torch.tensor, bool]:
+def solve_with_logging(
+    grid: torch.Tensor,
+    training_data: List[Tuple[torch.Tensor, int, int, int, List[int]]]
+) -> Tuple[torch.Tensor, bool]:
+    
     grid = propagate(grid)
 
-    is_solved = solved(grid)
-    if is_solved:
+    if solved(grid):
         return grid, True
-    
+
     if contradiction(grid):
         return None, False
-    
-    (r, c) = select_cell_with_fewest_candidates(grid)
+
+    r, c = select_cell_with_fewest_candidates(grid)
     p_values = get_possible_values(r, c, grid)
 
     for p_value in p_values:
         new_grid = assign_value(p_value, r, c, grid)
 
         try:
-            result, success = solve_with_logging(new_grid)
+            result, success = solve_with_logging(new_grid, training_data)
         except ValueError:
             continue
 
         if success:
-            training_data.append((grid.clone(), r, c, p_value, p_values))
+            training_data.append(
+                (grid.clone(), r, c, p_value, p_values)
+            )
             return result, True
-        
+
     return None, False
 
-# wrapper function for collecting training data
-def collect_train_data(inputs: List[torch.tensor]) -> List[Tuple[torch.tensor, int, int, int, List[int]]]:
-    global training_data
-    training_data = []
-    for input in inputs:
-        result, _ = solve_with_logging(input)
+def solve_one_puzzle_with_logging(input_grid: torch.Tensor) -> List[Tuple[torch.Tensor, int, int, int, list]]:
+    training_data: List[Tuple[torch.Tensor, int, int, int, list]] = []
+    solve_with_logging(input_grid, training_data)
     return training_data
 
 if __name__ == '__main__':
